@@ -116,6 +116,7 @@ const TITLE_AVATAR_SLOTS = [
   { x: 1086, y: 372, w: 150 },
   { x: 832, y: 500, w: 162 },
   { x: 1064, y: 528, w: 146 },
+  { x: 1108, y: 34, w: 132 },
 ];
 
 export function buildTitleSlide(opts: {
@@ -224,6 +225,14 @@ const SECTION_LABELS: Record<string, string> = {
   "In review": "👀 In Review",
   "In progress": "🔨 In Progress",
 };
+
+/**
+ * Largest size (up to `max`) at which a bold display heading stays on one
+ * line, so long names like "Meghry Tchangoulian" don't wrap into the role.
+ */
+function fitHeading(text: string, width: number, max: number): number {
+  return Math.min(max, Math.floor(width / (text.length * 0.62)));
+}
 
 function rows(text: string, charsPerLine: number): number {
   return Math.max(1, Math.ceil(text.length / charsPerLine));
@@ -364,7 +373,7 @@ function personPage(
         y: 120,
         w: geo.textW,
         fontFamily: DISPLAY,
-        fontSize: 44,
+        fontSize: fitHeading(`${member.name} — continued`, geo.textW, 44),
         fontWeight: 800,
         color: INK,
         anim: "up",
@@ -394,7 +403,7 @@ function personPage(
         y: 150,
         w: geo.textW + 60,
         fontFamily: DISPLAY,
-        fontSize: 66,
+        fontSize: fitHeading(member.name, geo.textW + 60, 66),
         fontWeight: 800,
         lineHeight: 1.0,
         color: INK,

@@ -93,6 +93,15 @@ export const TEAM: TeamMember[] = [
     style: { avatar: "left", bg: "cream" },
     aliases: ["aliharkous", "harkous", "hourkous", "harkousa"],
   },
+  {
+    key: "meghry",
+    name: "Meghry Tchangoulian",
+    role: "Data Engineer",
+    avatar: "/avatars/meghry.png",
+    accent: "#f79009",
+    style: { avatar: "right", bg: "mesh" },
+    aliases: ["meghrytchangoulian", "tchangoulian", "meghri"],
+  },
 ];
 
 /** Resolve a free-text name (from Slack) to a roster member. */

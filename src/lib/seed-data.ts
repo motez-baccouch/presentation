@@ -84,6 +84,14 @@ const PERSON_CONTENT: Record<
       "Real updates incoming next week — stay tuned",
     ],
   },
+  meghry: {
+    eyebrow: "Our Newest Team Member 👋",
+    bullets: [
+      "Just joined the team as our Data Engineer",
+      "Getting to know our data, pipelines and tooling",
+      "First real updates coming next week — stay tuned",
+    ],
+  },
 };
 
 export function buildDefaultDeck(): SeedSlide[] {
