@@ -43,6 +43,7 @@ import {
   selectionUnits,
   snapAxis,
   snapCandidates,
+  snapSpacing,
   unionBox,
 } from "./geometry";
 import type { EditorActions, ElementPatch, Patches } from "./actions";
@@ -229,6 +230,8 @@ export function EditorCanvas({
   // live (uncommitted) geometry while a gesture is in progress
   const [preview, setPreview] = useState<Patches | null>(null);
   const [guides, setGuides] = useState<Guide[]>([]);
+  // equal-spacing highlight bars while a drag snaps midway between neighbours
+  const [gapBars, setGapBars] = useState<Box[]>([]);
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [badge, setBadge] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -358,9 +361,10 @@ export function EditorCanvas({
     const s = scale;
     const ids = new Set(moving.map((m) => m.id));
     const bbox = unionBox(moving.map((m) => boxOf(m, heights)))!;
-    const { xs, ys } = snapCandidates(
-      elements.filter((el) => !ids.has(el.id)).map((el) => boxOf(el, heights)),
-    );
+    const otherBoxes = elements
+      .filter((el) => !ids.has(el.id))
+      .map((el) => boxOf(el, heights));
+    const { xs, ys } = snapCandidates(otherBoxes);
     const thr = SNAP_PX / s;
     let started = false;
     let dx = 0;
@@ -392,19 +396,48 @@ export function EditorCanvas({
           }
         }
         const g: Guide[] = [];
+        const bars: Box[] = [];
         // Alt temporarily disables snapping
         if (!ev.altKey) {
+          const barPx = c(5); // gap-bar thickness, constant on screen
           if (!lockX) {
             const l = bbox.x + mx;
             const r = snapAxis([l, l + bbox.w / 2, l + bbox.w], xs, thr);
             mx += r.off;
             r.hits.forEach((pos) => g.push({ axis: "x", pos }));
+            if (!r.hits.length) {
+              // no edge hit — try sitting midway between the two neighbours
+              const sp = snapSpacing(
+                { x: bbox.x + mx, y: bbox.y + my, w: bbox.w, h: bbox.h },
+                otherBoxes,
+                "x",
+                thr,
+                barPx,
+              );
+              if (sp) {
+                mx += sp.off;
+                bars.push(...sp.gaps);
+              }
+            }
           }
           if (!lockY) {
             const t = bbox.y + my;
             const r = snapAxis([t, t + bbox.h / 2, t + bbox.h], ys, thr);
             my += r.off;
             r.hits.forEach((pos) => g.push({ axis: "y", pos }));
+            if (!r.hits.length) {
+              const sp = snapSpacing(
+                { x: bbox.x + mx, y: bbox.y + my, w: bbox.w, h: bbox.h },
+                otherBoxes,
+                "y",
+                thr,
+                barPx,
+              );
+              if (sp) {
+                my += sp.off;
+                bars.push(...sp.gaps);
+              }
+            }
           }
         }
         // never lose the selection off the slide
@@ -414,9 +447,11 @@ export function EditorCanvas({
         dy = Math.round(my);
         setPreview(patchesFor());
         setGuides(g);
+        setGapBars(bars);
       },
       () => {
         setGuides([]);
+        setGapBars([]);
         setPreview(null);
         if (started && (dx || dy)) onCommitPatches(patchesFor());
         else if (!started && collapseTo) onSetSelection(collapseTo);
@@ -1158,6 +1193,19 @@ export function EditorCanvas({
                         background: GUIDE,
                       }
                 }
+              />
+            ))}
+
+            {gapBars.map((b, i) => (
+              <div
+                key={`gap-${i}`}
+                style={{
+                  position: "absolute",
+                  ...boxStyle(b),
+                  background: GUIDE,
+                  opacity: 0.45,
+                  borderRadius: c(2.5),
+                }}
               />
             ))}
 

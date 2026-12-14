@@ -46,11 +46,21 @@ export function collectUpdates(slides: SlideData[]): PersonUpdate[] {
     }
   }
   return [...byPerson.entries()]
-    .map(([personKey, bullets]) => ({
-      personKey,
-      name: getMember(personKey)?.name ?? personKey,
-      bullets,
-    }))
+    .map(([personKey, bullets]) => {
+      // drop exact repeats (stale pages / pasted-twice text)
+      const seen = new Set<string>();
+      const unique = bullets.filter((b) => {
+        const k = b.toLowerCase().replace(/\s+/g, " ").trim();
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      return {
+        personKey,
+        name: getMember(personKey)?.name ?? personKey,
+        bullets: unique,
+      };
+    })
     .filter((u) => u.bullets.length);
 }
 
@@ -96,20 +106,56 @@ function classify(input: string): SummaryStatus {
   return "In Progress";
 }
 
+/** Status dictated by a bullet's leading "Delivered:" style tag, or null. */
+export function taggedStatus(bullet: string): SummaryStatus | null {
+  const tag = bullet.match(STATUS_TAG);
+  return tag ? statusFromTag(tag[1]) : null;
+}
+
+/** Heuristic categorisation of a single bullet (seed + per-task AI fallback). */
+export function categorizeBullet(personKey: string, bullet: string): SummaryItem {
+  const tag = bullet.match(STATUS_TAG);
+  return {
+    personKey,
+    label: shorten(tag ? bullet.slice(tag[0].length) : bullet),
+    status: tag ? statusFromTag(tag[1]) : classify(bullet),
+  };
+}
+
 /** Heuristic categorisation used for seeding and as an AI fallback. */
 export function naiveCategorize(updates: PersonUpdate[]): SummaryItem[] {
-  const items: SummaryItem[] = [];
-  for (const u of updates) {
-    for (const b of u.bullets) {
-      const tag = b.match(STATUS_TAG);
-      items.push({
-        personKey: u.personKey,
-        label: shorten(tag ? b.slice(tag[0].length) : b),
-        status: tag ? statusFromTag(tag[1]) : classify(b),
-      });
+  return updates.flatMap((u) =>
+    u.bullets.map((b) => categorizeBullet(u.personKey, b)),
+  );
+}
+
+const STATUS_RANK: Record<SummaryStatus, number> = {
+  "In Progress": 0,
+  "In Review": 1,
+  Released: 2,
+};
+
+/**
+ * One board entry per (person, task): repeats of the same label collapse, and
+ * a task that landed in two columns keeps only its most advanced status
+ * (Released > In Review > In Progress). AI re-runs and stale extra pages can
+ * both produce repeats; a deliverable must never show up twice.
+ */
+export function dedupeItems(items: SummaryItem[]): SummaryItem[] {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const byKey = new Map<string, SummaryItem>();
+  const order: string[] = [];
+  for (const it of items) {
+    const key = `${it.personKey}|${norm(it.label)}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, it);
+      order.push(key);
+    } else if (STATUS_RANK[it.status] > STATUS_RANK[prev.status]) {
+      byKey.set(key, { ...prev, status: it.status });
     }
   }
-  return items;
+  return order.map((k) => byKey.get(k)!);
 }
 
 /** Plain-text recap (for Slack), grouped by status. */

@@ -128,6 +128,51 @@ export function snapAxis(
   return { off, hits: [...new Set(hits)] };
 }
 
+/**
+ * Canva-style equal spacing: when the moving box has a neighbour on both sides
+ * of an axis, snap it to sit exactly midway between them. Returns the offset
+ * to apply plus the two gap bars (thickness `thick`, centred on the moving
+ * box) to highlight, or null when the midpoint is out of snapping range.
+ */
+export function snapSpacing(
+  moving: Box,
+  others: Box[],
+  axis: "x" | "y",
+  thr: number,
+  thick: number,
+): { off: number; gaps: Box[] } | null {
+  const h = axis === "x";
+  const pos = (b: Box) => (h ? b.x : b.y);
+  const size = (b: Box) => (h ? b.w : b.h);
+  const cross = (b: Box) => (h ? b.y : b.x);
+  const crossSize = (b: Box) => (h ? b.h : b.w);
+  // neighbours must share a lane with the moving box on the other axis
+  const lane = others.filter(
+    (o) =>
+      cross(o) < cross(moving) + crossSize(moving) &&
+      cross(o) + crossSize(o) > cross(moving),
+  );
+  let lo: number | null = null; // nearest neighbour edge before the box
+  let hi: number | null = null; // nearest neighbour edge after it
+  for (const o of lane) {
+    const end = pos(o) + size(o);
+    if (end <= pos(moving) && (lo === null || end > lo)) lo = end;
+    if (pos(o) >= pos(moving) + size(moving) && (hi === null || pos(o) < hi)) hi = pos(o);
+  }
+  if (lo === null || hi === null) return null;
+  const gap = (hi - lo - size(moving)) / 2;
+  if (gap < 2) return null; // touching — edge snapping covers that
+  const target = lo + gap;
+  const off = target - pos(moving);
+  if (Math.abs(off) > thr) return null;
+  const mid = cross(moving) + crossSize(moving) / 2 - thick / 2;
+  const bar = (start: number): Box =>
+    h
+      ? { x: start, y: mid, w: gap, h: thick }
+      : { x: mid, y: start, w: thick, h: gap };
+  return { off, gaps: [bar(lo), bar(target + size(moving))] };
+}
+
 export function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }

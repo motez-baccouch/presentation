@@ -2,6 +2,7 @@ import { ImageResponse } from "next/og";
 import { getPresentation } from "@/lib/db";
 import {
   collectUpdates,
+  dedupeItems,
   groupByPerson,
   naiveCategorize,
 } from "@/lib/summary-core";
@@ -47,10 +48,11 @@ export async function GET(req: Request) {
   // Mirror the deck's actual SUMMARY slide (AI-categorised or hand-tuned).
   // Fall back to the heuristic for decks whose summary predates this field.
   const summarySlide = deck.slides.find((s) => s.type === "SUMMARY");
-  const items =
+  const items = dedupeItems(
     summarySlide?.document.summary?.length
       ? summarySlide.document.summary
-      : naiveCategorize(collectUpdates(deck.slides));
+      : naiveCategorize(collectUpdates(deck.slides)),
+  );
 
   const columns = COLUMNS.map((col) => ({
     ...col,

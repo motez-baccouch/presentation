@@ -1,5 +1,6 @@
 import Groq from "groq-sdk";
 import { SlideTask, SummaryItem, SummaryStatus } from "./types";
+import { categorizeBullet, taggedStatus } from "./summary-core";
 
 const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const STATUSES: SummaryStatus[] = ["In Progress", "In Review", "Released"];
@@ -241,12 +242,21 @@ export async function fixGrammar(text: string): Promise<string> {
  * Categorise the whole team's tasks into a status board (In Progress / In
  * Review / Released) with short labels. Returns null if AI is unavailable so
  * the caller can fall back to a naive heuristic.
+ *
+ * The AI only writes the short label (and the status for untagged tasks).
+ * Each task is sent with an id and rebuilt from our own list afterwards, so a
+ * model slip can never move a task onto the wrong person, list it twice, or
+ * drop it from the board.
  */
 export async function aiSummarize(
   updates: { personKey: string; name: string; bullets: string[] }[],
 ): Promise<SummaryItem[] | null> {
   const groq = client();
   if (!groq) return null;
+  const rows = updates.flatMap((u) =>
+    u.bullets.map((text, i) => ({ id: `${u.personKey}:${i}`, personKey: u.personKey, text })),
+  );
+  if (!rows.length) return null;
   try {
     const completion = await groq.chat.completions.create({
       model: MODEL,
@@ -256,36 +266,50 @@ export async function aiSummarize(
         {
           role: "system",
           content: `You build a weekly status board for the "Sigma Lending" dev team.
-For EACH task across all people, output one item: {"personKey": string, "label": string, "status": string}.
-- "status" must be EXACTLY one of: "In Progress", "In Review", "Released". A leading "Delivered:", "In review:" or "In progress:" tag on a task is authoritative (Delivered → Released). Otherwise infer it from wording (delivered/production/merged → Released; in review/addressing review/ready/PR → In Review; otherwise → In Progress).
-- "label" is a very short 3-7 word summary of the task in title case, keeping product names (Plaid, Creditsafe, VRP, Open Banking, Postcoder). No trailing period, and never include the status tag.
-- "personKey" must be copied EXACTLY from the input.
-Return STRICT JSON: {"items": [...]}. Include every task.`,
+You receive a list of tasks, each with an "id" and its raw "text". For EACH task output exactly one item: {"id": string, "label": string, "status": string}.
+- "id" must be copied EXACTLY from the input. Never merge or split tasks, and never output the same id twice.
+- "label" is a very short 3-7 word summary of that task in title case, keeping product names (Plaid, Creditsafe, VRP, Open Banking, Postcoder). No trailing period, and never include a status word like "Delivered".
+- "status" must be EXACTLY one of: "In Progress", "In Review", "Released". A leading "Delivered:", "In review:" or "In progress:" tag on the text is authoritative (Delivered → Released). Otherwise infer it from wording (delivered/production/merged → Released; in review/addressing review/ready/PR → In Review; otherwise → In Progress).
+Return STRICT JSON: {"items": [...]} with one item per input task.`,
         },
         {
           role: "user",
-          content: JSON.stringify({ people: updates }),
+          content: JSON.stringify({
+            tasks: rows.map(({ id, text }) => ({ id, text })),
+          }),
         },
       ],
     });
     const parsed = JSON.parse(
       completion.choices[0]?.message?.content ?? "{}",
-    ) as { items?: { personKey?: string; label?: string; status?: string }[] };
-    if (!Array.isArray(parsed.items)) return null;
-    const keys = new Set(updates.map((u) => u.personKey));
-    const items = parsed.items
-      .filter((it) => it.personKey && keys.has(it.personKey) && it.label)
-      .map((it) => ({
-        personKey: it.personKey as string,
-        label: String(it.label).replace(
+    ) as { items?: { id?: unknown; label?: unknown; status?: unknown }[] };
+    const byId = new Map<string, { label: string; status: string }>();
+    for (const it of Array.isArray(parsed.items) ? parsed.items : []) {
+      const id = String(it.id ?? "");
+      const label = it.label ? String(it.label).trim() : "";
+      if (id && label && !byId.has(id))
+        byId.set(id, { label, status: String(it.status ?? "") });
+    }
+    // Rebuild the board from our own task list, in roster order. Tasks the
+    // model missed fall back to the heuristic so nothing disappears.
+    return rows.map((row) => {
+      const fallback = categorizeBullet(row.personKey, row.text);
+      const ai = byId.get(row.id);
+      if (!ai) return fallback;
+      return {
+        personKey: row.personKey,
+        label: ai.label.replace(
           /^(delivered|released|in review|in progress)\s*[:\-–—]\s*/i,
           "",
         ),
-        status: (STATUSES.includes(it.status as SummaryStatus)
-          ? it.status
-          : "In Progress") as SummaryStatus,
-      }));
-    return items.length ? items : null;
+        // the tag the teammate picked wins; else the AI's read; else heuristic
+        status:
+          taggedStatus(row.text) ??
+          (STATUSES.includes(ai.status as SummaryStatus)
+            ? (ai.status as SummaryStatus)
+            : fallback.status),
+      };
+    });
   } catch {
     return null;
   }
